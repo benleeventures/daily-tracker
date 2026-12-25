@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type CSSProperties } from 'react';
-import { loginPath, waitForSession } from '@/lib/session';
+import { loginPath, untilAnswered, waitForSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { Mark, c, font, s } from '../coaching/ui';
 import type { Brief, Chat } from './types';
@@ -31,15 +31,15 @@ export default function WhatsAppPage() {
         return;
       }
       const { id, email = '' } = session.user;
-      const { data: access } = await supabase.from('gut_access').select('user_id').eq('user_id', id).maybeSingle();
+      const access = await untilAnswered(() => supabase.from('gut_access').select('user_id').eq('user_id', id).maybeSingle());
       if (!access) return setState({ status: 'denied', email });
-      const { data: row } = await supabase
+      const row = await untilAnswered(() => supabase
         .from('wa_briefs')
         .select('doc')
         .eq('user_id', id)
         .order('created_at', { ascending: false })
         .limit(1)
-        .maybeSingle();
+        .maybeSingle());
       setState({ status: 'ready', brief: (row?.doc as Brief) ?? null });
     })();
   }, []);

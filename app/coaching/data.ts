@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { loginPath, waitForSession } from '@/lib/session';
+import { loginPath, untilAnswered, waitForSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import type { Answers } from './types';
 
@@ -33,14 +33,13 @@ export function useCoachingSession() {
         return;
       }
       setEmail(session.user.email || '');
-      let { data } = await supabase.from('coaching_profiles').select('*').eq('user_id', session.user.id).maybeSingle();
-      if (!data) {
-        const created = await supabase
-          .from('coaching_profiles')
-          .insert({ user_id: session.user.id, role: 'client' })
-          .select()
-          .single();
-        data = created.data;
+      const user_id = session.user.id;
+      const find = () => supabase.from('coaching_profiles').select('*').eq('user_id', user_id).maybeSingle();
+      let data = await untilAnswered(find, () => cancelled);
+      if (!data && !cancelled) {
+        // If another tab just created it, this fails and the second look finds it
+        const created = await supabase.from('coaching_profiles').insert({ user_id, role: 'client' }).select().single();
+        data = created.data ?? await untilAnswered(find, () => cancelled);
       }
       if (!cancelled && data) setProfile(data as Profile);
     })();

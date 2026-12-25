@@ -9,12 +9,12 @@ import { AddBookmarkForm } from './AddBookmarkForm';
 import { SearchBar } from './SearchBar';
 import { TagFilter } from './TagFilter';
 
-interface Bookmark {
+export interface Bookmark {
   id: string;
   title: string;
   url: string;
-  tags: string[];
-  notes: string;
+  tags: string[] | null;
+  notes: string | null;
   category: 'Dailys' | 'Ben Lee Coaching' | 'General';
   created_at: string;
   user_id: string;
@@ -22,14 +22,16 @@ interface Bookmark {
 
 interface ArcAppProps {
   bookmarks: Bookmark[];
-  setBookmarks: (bookmarks: Bookmark[]) => void;
+  onSaved: (bookmark: Bookmark) => void;
+  onRemoved: (id: string) => void;
   loading: boolean;
   userId: string;
 }
 
 export default function ArcApp({
   bookmarks,
-  setBookmarks,
+  onSaved,
+  onRemoved,
   loading,
   userId,
 }: ArcAppProps) {
@@ -53,7 +55,7 @@ export default function ArcApp({
       // Filter by search query (fuzzy match on title, tags, notes)
       if (searchQuery) {
         const query = searchQuery.toLowerCase();
-        const searchableText = `${bookmark.title} ${bookmark.tags.join(' ')} ${bookmark.notes}`.toLowerCase();
+        const searchableText = `${bookmark.title} ${(bookmark.tags || []).join(' ')} ${bookmark.notes || ''}`.toLowerCase();
         if (!searchableText.includes(query)) return false;
       }
 
@@ -102,6 +104,7 @@ export default function ArcApp({
         <AddBookmarkForm
           userId={userId}
           category="General"
+          onSaved={onSaved}
           onClose={() => setShowAddForm(false)}
           editingId={editingId ?? undefined}
           existingBookmark={editingId ? bookmarks.find((b) => b.id === editingId) : undefined}
@@ -146,7 +149,9 @@ export default function ArcApp({
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
             onDelete={async (id) => {
-              await supabase.from('arc_bookmarks').delete().eq('id', id);
+              const { error } = await supabase.from('arc_bookmarks').delete().eq('id', id);
+              if (error) alert('That bookmark couldn’t be deleted. Check your connection and try again.');
+              else onRemoved(id);
             }}
           />
         )}
