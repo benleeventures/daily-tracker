@@ -1,173 +1,179 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import type { Session } from '@supabase/supabase-js';
+import { checkSession, type SessionCheck } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
-import { EMPTY_ENTRY, toEntry, type DayEntry } from './day';
+import { applyChanges, isPlain, toEntry, type Change, type DayEntry } from './day';
 
 export type SaveStatus = 'idle' | 'saving' | 'saved' | 'error';
 
+const TYPING_PAUSE_MS = 1500;
+const RETRY_MS = 5000;
+
 // One day's entry: loading it, changing it, and saving it without losing anything.
+//
+// What's on screen is always the server's copy with this device's unsaved changes on top. A save writes
+// only the fields that changed. For lists it first reads the server's copy again and replays the changes
+// on that, so a task added on another device, or by a note import, survives a save from this one.
+// Changes wait in a queue per day until they're saved, so a bad connection or a change of day never
+// drops one.
+//
 // `dateRef` is the date on screen; `onSession` hears about the session each load finds.
-export function useEntry(dateRef: RefObject<string>, onSession: (session: Session | null) => void) {
-  const [entry, setEntry] = useState<DayEntry>(EMPTY_ENTRY);
+export function useEntry(dateRef: RefObject<string>, onSession: (check: SessionCheck) => void) {
+  // The day as loaded, with its date: nothing can be shown or changed under a date it doesn't belong to
+  const [loaded, setLoaded] = useState<{ date: string; entry: DayEntry } | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle');
+  const [loadFailed, setLoadFailed] = useState(false);
 
-  // Sync bookkeeping. Refs, not state, so timers and event listeners always see current values.
-  const dirtyRef = useRef(false); // text edits not yet saved
-  const pendingSavesRef = useRef(0);
-  const lastLocalChangeRef = useRef(0);
-  // The date whose data has actually been confirmed from the server — never the date we're
-  // merely *trying* to show. Saving before this matches guards against every way local state
-  // (tasks, habits, etc.) could still be at its unloaded default and get upserted over real data.
-  const loadedDateRef = useRef<string | null>(null);
+  // Refs, not state, so timers and event listeners always see current values
+  const loadedRef = useRef<{ date: string; entry: DayEntry } | null>(null);
+  const queueRef = useRef(new Map<string, Change[]>()); // unsaved changes, oldest first, by date
+  const sendingRef = useRef<{ date: string; changes: Change[] } | null>(null); // taken from the queue, being saved
+  const savingRef = useRef<Promise<void> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const versionRef = useRef(0); // goes up with every change and save, to spot a load that started before it
 
-  // Don't let a server refresh clobber edits that haven't landed yet.
-  const hasLocalChanges = useCallback(
-    () => dirtyRef.current || pendingSavesRef.current > 0 || Date.now() - lastLocalChangeRef.current < 3000,
-    [],
-  );
+  const show = useCallback((date: string, entry: DayEntry) => {
+    loadedRef.current = { date, entry };
+    setLoaded(loadedRef.current);
+  }, []);
 
-  const load = useCallback(async (entryDate: string, opts: { background?: boolean } = {}) => {
+  const unsavedFor = useCallback((date: string): Change[] => [
+    ...(sendingRef.current?.date === date ? sendingRef.current.changes : []),
+    ...(queueRef.current.get(date) ?? []),
+  ], []);
+
+  const hasUnsaved = useCallback(() => queueRef.current.size > 0 || savingRef.current !== null, []);
+
+  const load = useCallback(async (date: string) => {
+    const version = versionRef.current;
+    const reload = loadedRef.current?.date === date;
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      onSession(session);
-      if (!session) {
-        console.error('Not authenticated');
-        return;
-      }
-
-      // Keep loading real data regardless of owner status — RLS already scopes
-      // this query to the caller's own row. The owner redirect happens at
-      // render time; returning early here left `tasks` un-hydrated for
-      // whoever was logged in, and a later save would push that empty
-      // state back to the database, wiping real data.
-      if (opts.background && hasLocalChanges()) return;
+      const check = await checkSession();
+      onSession(check);
+      if (check.status === 'unreachable') setLoadFailed(true);
+      if (check.status !== 'in') return;
 
       const { data, error } = await supabase
         .from('daily_entries')
         .select('*')
-        .eq('user_id', session.user.id)
-        .eq('date', entryDate)
-        .single();
+        .eq('user_id', check.session.user.id)
+        .eq('date', date)
+        .maybeSingle();
 
-      if (error && error.code !== 'PGRST116') {
-        // PGRST116 = no rows returned (not an error)
+      if (date !== dateRef.current) return; // switched days while this was loading
+      if (error) {
         console.error('Error loading entry:', error);
+        setLoadFailed(true);
         return;
       }
-
-      // Bail if the user switched days or started editing while the request was in flight
-      if (entryDate !== dateRef.current) return;
-      if (opts.background && hasLocalChanges()) return;
-
-      // From here on we have an authoritative answer for this date — saves are safe.
-      loadedDateRef.current = entryDate;
-      setEntry(toEntry(data));
+      setLoadFailed(false);
+      // Something changed or was saved here since: this answer may be out of date, and the next one won't be
+      if (reload && (version !== versionRef.current || savingRef.current)) return;
+      show(date, applyChanges(toEntry(data), unsavedFor(date)));
     } catch (e) {
       // Network blip (common on mobile resume) — keep what's on screen rather than blanking it
       console.error('Error loading entry:', e);
+      if (date === dateRef.current) setLoadFailed(true);
     }
-  }, [dateRef, onSession, hasLocalChanges]);
+  }, [dateRef, onSession, show, unsavedFor]);
 
-  const flushRef = useRef<() => Promise<void>>(async () => {});
+  const saveRef = useRef<() => Promise<void>>(async () => {});
 
-  // Upsert on (user_id, date). The old insert-or-update keyed on a local entry id: a device that
-  // opened before today's row existed never learned the id, so every save it made was an
-  // insert that hit the unique constraint and was silently dropped.
-  const save = useCallback(async (next: DayEntry) => {
-    const forDate = dateRef.current;
-    if (!forDate) return;
-    // Never persist over data we haven't actually confirmed from the server yet — local
-    // state (tasks, habits, etc.) could still be sitting at its unloaded default, and
-    // upserting that would silently wipe whatever's really in the database.
-    if (loadedDateRef.current !== forDate) {
-      console.error('Refusing to save: entry for', forDate, 'has not finished loading yet');
-      return;
-    }
-    pendingSavesRef.current += 1;
-    lastLocalChangeRef.current = Date.now();
-    setSaveStatus('saving');
-    let ok = false;
-    try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        console.error('Not authenticated');
-        return;
-      }
+  // Save everything that's waiting, one day at a time. Never two saves at once.
+  const save = useCallback((): Promise<void> => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    if (savingRef.current) return savingRef.current;
+    if (queueRef.current.size === 0) return Promise.resolve();
 
+    const write = async (user_id: string, date: string, fields: Partial<DayEntry>) => {
       const { error } = await supabase
         .from('daily_entries')
-        .upsert(
-          { user_id: session.user.id, date: forDate, ...next, updated_at: new Date().toISOString() },
-          { onConflict: 'user_id,date' }
-        )
-        .select()
-        .single();
+        .upsert({ user_id, date, ...fields, updated_at: new Date().toISOString() }, { onConflict: 'user_id,date' });
+      if (error) throw error;
+    };
 
-      if (error) {
-        console.error('Error saving entry:', error);
-        return;
+    // Resolves to the server's copy when it had to read one
+    const saveDay = async (date: string, changes: Change[]): Promise<DayEntry | null> => {
+      const check = await checkSession();
+      if (check.status !== 'in') throw new Error('No session to save with');
+      const userId = check.session.user.id;
+
+      // Typed text goes in a single request: iOS may only allow one as the app is put away
+      if (changes.every(isPlain)) {
+        await write(userId, date, Object.assign({}, ...changes));
+        return null;
       }
-      ok = true;
-    } catch (e) {
-      console.error('Error saving entry to Supabase:', e);
-    } finally {
-      pendingSavesRef.current -= 1;
-      lastLocalChangeRef.current = Date.now();
-      if (ok) {
-        if (pendingSavesRef.current === 0) setSaveStatus('saved');
-      } else {
-        // Keep the edit marked unsaved and try again shortly (flaky mobile signal)
-        setSaveStatus('error');
-        if (forDate === dateRef.current) {
-          dirtyRef.current = true;
-          setTimeout(() => flushRef.current(), 5000);
+
+      const { data, error } = await supabase
+        .from('daily_entries')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('date', date)
+        .maybeSingle();
+      if (error) throw error;
+
+      const server = toEntry(data);
+      const merged = applyChanges(server, changes);
+      const changed = Object.entries(merged).filter(([field, value]) => value !== server[field as keyof DayEntry]);
+      await write(userId, date, Object.fromEntries(changed));
+      return merged;
+    };
+
+    savingRef.current = (async () => {
+      setSaveStatus('saving');
+      while (queueRef.current.size > 0) {
+        const [date, changes] = queueRef.current.entries().next().value as [string, Change[]];
+        queueRef.current.delete(date);
+        sendingRef.current = { date, changes };
+        try {
+          const merged = await saveDay(date, changes);
+          sendingRef.current = null;
+          versionRef.current += 1;
+          if (merged && loadedRef.current?.date === date) show(date, applyChanges(merged, unsavedFor(date)));
+        } catch (e) {
+          // Back in the queue, ahead of anything newer. Try again shortly (flaky mobile signal).
+          console.error('Error saving entry:', e);
+          queueRef.current.set(date, unsavedFor(date));
+          sendingRef.current = null;
+          setSaveStatus('error');
+          timerRef.current = setTimeout(() => saveRef.current(), RETRY_MS);
+          return;
         }
       }
-    }
-  }, [dateRef]);
+      setSaveStatus('saved');
+    })().finally(() => { savingRef.current = null; });
+    return savingRef.current;
+  }, [show, unsavedFor]);
 
-  // Latest entry, for saves fired from timers
-  const latestRef = useRef(entry);
   useEffect(() => {
-    latestRef.current = entry;
-  });
-
-  // Save typed text now, if any is waiting
-  const flush = useCallback(async () => {
-    if (!dirtyRef.current) return;
-    dirtyRef.current = false;
-    await save(latestRef.current);
+    saveRef.current = save;
   }, [save]);
 
-  useEffect(() => {
-    flushRef.current = flush;
-  }, [flush]);
+  // Show a change right away and queue it. Taps save now; typing waits for a pause.
+  const change = useCallback((edit: Change, { typing = false } = {}) => {
+    const day = loadedRef.current;
+    if (!day || day.date !== dateRef.current) return; // nothing to change until this day has loaded
+    versionRef.current += 1;
+    queueRef.current.set(day.date, [...(queueRef.current.get(day.date) ?? []), edit]);
+    show(day.date, applyChanges(day.entry, [edit]));
+    if (typing) {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => saveRef.current(), TYPING_PAUSE_MS);
+    } else {
+      void saveRef.current();
+    }
+  }, [dateRef, show]);
 
-  // Auto-save typed text 1.5s after the last keystroke. Only fires on real edits (dirtyRef),
-  // never on data that just arrived from the server.
-  useEffect(() => {
-    if (!dirtyRef.current) return;
-    const timer = setTimeout(flush, 1500);
-    return () => clearTimeout(timer);
-  }, [entry.reflection, entry.observations, flush]);
-
-  // Change something and save right away (taps: tasks, habits, energy)
-  const update = (patch: Partial<DayEntry>) => {
-    setEntry((prev) => ({ ...prev, ...patch }));
-    return save({ ...entry, ...patch });
-  };
-
-  // Change text as it's typed; the auto-save above picks it up
-  const typeText = (patch: Partial<Pick<DayEntry, 'reflection' | 'observations'>>) => {
-    dirtyRef.current = true;
-    setEntry((prev) => ({ ...prev, ...patch }));
-  };
-
-  const forgetUnsaved = useCallback(() => {
-    dirtyRef.current = false;
+  const reset = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = null;
+    queueRef.current.clear();
+    versionRef.current += 1;
+    loadedRef.current = null;
+    setLoaded(null);
+    setLoadFailed(false);
+    setSaveStatus('idle');
   }, []);
 
-  const reset = useCallback(() => setEntry(EMPTY_ENTRY), []);
-
-  return { entry, saveStatus, load, update, typeText, flush, forgetUnsaved, hasLocalChanges, reset };
+  return { loaded, loadFailed, saveStatus, load, change, save, hasUnsaved, reset };
 }

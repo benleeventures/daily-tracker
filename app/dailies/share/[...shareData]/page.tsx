@@ -1,23 +1,26 @@
 'use client';
 
 import { useParams } from 'next/navigation';
-import { useState, useEffect } from 'react';
+import { useSyncExternalStore } from 'react';
+import { decodeMeeting, type SharedMeeting } from '../../share-link';
+
+const noChanges = () => () => {};
 
 export default function ShareMeeting() {
-  const params = useParams();
-  const [meeting, setMeeting] = useState<any>(null);
-  const [error, setError] = useState('');
+  // Links made before "/" was swapped out can arrive in several pieces
+  const { shareData } = useParams<{ shareData: string[] }>();
+  // The link is read in the visitor's browser only, never on the server
+  const inBrowser = useSyncExternalStore(noChanges, () => true, () => false);
 
-  useEffect(() => {
+  let meeting: SharedMeeting | null = null;
+  let error = false;
+  if (inBrowser) {
     try {
-      if (params.shareData) {
-        const decoded = JSON.parse(atob(params.shareData as string));
-        setMeeting(decoded);
-      }
-    } catch (e) {
-      setError('Invalid share link');
+      meeting = decodeMeeting(shareData.join('/'));
+    } catch {
+      error = true;
     }
-  }, [params.shareData]);
+  }
 
   if (error) {
     return (
@@ -64,7 +67,7 @@ export default function ShareMeeting() {
             </div>
           )}
 
-          {meeting.granola_link && (
+          {/^https?:\/\//i.test(meeting.granola_link) && (
             <div>
               <label style={{ fontSize: '11px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.5px', color: '#676d55', display: 'block', marginBottom: '0.5rem' }}>Meeting link</label>
               <a href={meeting.granola_link} target="_blank" rel="noopener noreferrer" style={{ fontSize: '14px', color: '#876a30', textDecoration: 'none', wordBreak: 'break-all' }}>

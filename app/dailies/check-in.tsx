@@ -1,16 +1,15 @@
 import { FACES, HABITS } from '@/lib/dailies';
-import type { DayEntry } from './day';
+import type { Change, DayEntry } from './day';
 import { styles } from './styles';
 
 // Energy, habits and notes. Collapsed by default so tasks stay front and center.
-export default function CheckIn({ entry, open, onToggle, onChange, onType }: {
+export default function CheckIn({ entry, open, onToggle, onChange }: {
   entry: DayEntry;
   open: boolean;
   onToggle: () => void;
-  onChange: (patch: Partial<DayEntry>) => void;
-  onType: (patch: { observations: string }) => void;
+  onChange: (change: Change, opts?: { typing: boolean }) => void;
 }) {
-  const { energy, habits, observations, written_to_ugmonk: written } = entry;
+  const { energy, habits, observations, reflection, written_to_ugmonk: written } = entry;
   return (
     <>
       <div style={styles.section}>
@@ -46,11 +45,19 @@ export default function CheckIn({ entry, open, onToggle, onChange, onType }: {
             </div>
             <textarea
               value={observations}
-              onChange={(e) => onType({ observations: e.target.value })}
+              onChange={(e) => onChange({ observations: e.target.value }, { typing: true })}
               placeholder="Observations (optional)"
               style={{ ...styles.textarea, minHeight: '80px' }}
             />
           </div>
+
+          {/* Comes in with an imported note; there's no field for writing one here */}
+          {reflection && (
+            <div style={styles.section}>
+              <span style={styles.sectionTitle}>Reflection</span>
+              <p style={{ margin: 0, fontSize: '15px', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>{reflection}</p>
+            </div>
+          )}
 
           <div style={styles.section}>
             <label style={styles.sectionTitle}>Habits</label>
@@ -60,7 +67,10 @@ export default function CheckIn({ entry, open, onToggle, onChange, onType }: {
                   <input
                     type="checkbox"
                     checked={habits[habit.id] || false}
-                    onChange={() => onChange({ habits: { ...habits, [habit.id]: !habits[habit.id] } })}
+                    onChange={() => {
+                      const done = !habits[habit.id];
+                      onChange((day) => ({ habits: { ...day.habits, [habit.id]: done } }));
+                    }}
                     style={styles.checkbox}
                   />
                   <span>{habit.label}</span>

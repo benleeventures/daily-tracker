@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type CSSProperties } from 'react';
+import { loginPath, waitForSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { Mark, c, font, s } from '../coaching/ui';
 import type { Brief, Chat } from './types';
@@ -24,12 +25,12 @@ export default function WhatsAppPage() {
 
   useEffect(() => {
     (async () => {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session) {
-        window.location.replace('/login?next=%2Fwhatsapp');
+      const session = await waitForSession();
+      if (!session) {
+        window.location.replace(loginPath('/whatsapp'));
         return;
       }
-      const { id, email = '' } = data.session.user;
+      const { id, email = '' } = session.user;
       const { data: access } = await supabase.from('gut_access').select('user_id').eq('user_id', id).maybeSingle();
       if (!access) return setState({ status: 'denied', email });
       const { data: row } = await supabase

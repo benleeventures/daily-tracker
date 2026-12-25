@@ -7,7 +7,7 @@ export default function MeetingCard({ meeting, draft, onDraft, onAddItem, onTogg
   draft: string; // an action item being typed
   onDraft: (text: string) => void;
   onAddItem: (text: string) => void;
-  onToggleItem: (itemId: string) => void;
+  onToggleItem: (itemId: string, done: boolean) => void;
   onRemoveItem: (itemId: string) => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -41,7 +41,7 @@ export default function MeetingCard({ meeting, draft, onDraft, onAddItem, onTogg
           {meeting.action_items.map((item) => (
             <div key={item.id} style={styles.taskRow}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1 }}>
-                <input type="checkbox" checked={item.completed} onChange={() => onToggleItem(item.id)} style={styles.checkbox} />
+                <input type="checkbox" checked={item.completed} onChange={() => onToggleItem(item.id, !item.completed)} style={styles.checkbox} />
                 <span style={{ fontSize: '13px', textDecoration: item.completed ? 'line-through' : 'none', flex: 1 }}>
                   {item.text}
                 </span>
@@ -56,7 +56,7 @@ export default function MeetingCard({ meeting, draft, onDraft, onAddItem, onTogg
               onChange={(e) => onDraft(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') addItem(); }}
               placeholder="Add an action item..."
-              style={{ ...styles.taskField, fontSize: '13px' }}
+              style={styles.taskField}
             />
             <button onClick={addItem} style={styles.addBtn}>+</button>
           </div>

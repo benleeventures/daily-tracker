@@ -64,7 +64,7 @@ export function NewMeetingForm({ drafts, notesRef, onAdd }: { drafts: Drafts; no
           onChange={(e) => setNewMeetingItem(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addItem(); } }}
           placeholder="Add an action item..."
-          style={{ ...styles.taskField, fontSize: '13px' }}
+          style={styles.taskField}
         />
         <button onClick={addItem} style={styles.addBtn}>+</button>
       </div>

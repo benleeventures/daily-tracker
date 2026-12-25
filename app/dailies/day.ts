@@ -24,6 +24,15 @@ export const toEntry = (row: Partial<{ [K in keyof DayEntry]: DayEntry[K] | null
   written_to_ugmonk: row?.written_to_ugmonk || false,
 });
 
+// One edit to a day. Text and single choices are plain values. Lists (tasks, habits) are functions of
+// the day, so they can be replayed on top of whatever the server has by the time they're saved.
+export type Change = Partial<DayEntry> | ((entry: DayEntry) => Partial<DayEntry>);
+
+export const applyChanges = (entry: DayEntry, changes: Change[]): DayEntry =>
+  changes.reduce<DayEntry>((e, change) => ({ ...e, ...(typeof change === 'function' ? change(e) : change) }), entry);
+
+export const isPlain = (change: Change): change is Partial<DayEntry> => typeof change !== 'function';
+
 // ---- tasks and action items ----
 
 // Random suffix, not only the time: several items can be added in the same millisecond
@@ -33,8 +42,13 @@ export const newItem = (kind: 'task' | 'action', text: string): Task => ({
   completed: false,
 });
 
-export const toggleItem = (items: Task[], id: string) =>
-  items.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t));
+// Adding, checking off, renaming and removing can each be applied twice, or to a newer copy of the list,
+// and still give the right answer. Saving depends on that: see use-entry.ts.
+export const addItems = (items: Task[], added: Task[]) =>
+  [...items, ...added.filter((a) => !items.some((t) => t.id === a.id))];
+
+export const setItemDone = (items: Task[], id: string, completed: boolean) =>
+  items.map((t) => (t.id === id ? { ...t, completed } : t));
 
 export const renameItem = (items: Task[], id: string, text: string) =>
   items.map((t) => (t.id === id ? { ...t, text } : t));
@@ -76,10 +90,12 @@ export const notYetOnDay = (carried: Task[], today: Task[]) =>
 
 const localDate = (date: string) => new Date(date + 'T00:00:00');
 
+// Built from the local year, month and day. Going through UTC (toISOString) lands on the wrong day
+// anywhere east of Greenwich.
 export function shiftDay(date: string, days: number): string {
   const d = localDate(date);
   d.setDate(d.getDate() + days);
-  return d.toISOString().split('T')[0];
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 // "Friday 12/25/2026"
@@ -95,9 +111,6 @@ export function longDate(date: string): string {
 // "from yesterday", or "since Fri, Dec 4"
 export function carriedFromLabel(from: string, date: string): string {
   if (!from || !date) return 'since earlier';
-  const d = localDate(date);
-  d.setDate(d.getDate() - 1);
-  const yesterday = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  if (from === yesterday) return 'from yesterday';
+  if (from === shiftDay(date, -1)) return 'from yesterday';
   return `since ${localDate(from).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}`;
 }

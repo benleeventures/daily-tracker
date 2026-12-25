@@ -12,7 +12,7 @@ export default function MeetingsTab({ dailys, drafts, notesRef }: {
   drafts: Drafts;
   notesRef: RefObject<HTMLTextAreaElement | null>;
 }) {
-  const { date, changeDate, meetings: { meetings, add, edit, remove, addActionItem, toggleActionItem, removeActionItem } } = dailys;
+  const { date, changeDate, meetings: { meetings, saveFailed, add, edit, remove, addActionItem, setActionItemDone, removeActionItem } } = dailys;
   const { newMeeting, clearNewMeeting, actionItems, setActionItem, editingMeetingId, setEditingMeetingId } = drafts;
 
   const addMeeting = async () => {
@@ -29,6 +29,11 @@ export default function MeetingsTab({ dailys, drafts, notesRef }: {
       <DateNav date={date} onChange={changeDate} />
       <div style={styles.section}>
         <label style={styles.sectionTitle}>Meetings</label>
+        {saveFailed && (
+          <p role="alert" style={{ margin: 0, fontSize: '13px', color: '#a0523a' }}>
+            That didn’t save. Check your connection and try again.
+          </p>
+        )}
         <div style={styles.checklist}>
           {meetings.map((meeting) =>
             editingMeetingId === meeting.id ? (
@@ -45,7 +50,7 @@ export default function MeetingsTab({ dailys, drafts, notesRef }: {
                 draft={actionItems[meeting.id] || ''}
                 onDraft={(text) => setActionItem(meeting.id, text)}
                 onAddItem={(text) => addActionItem(meeting.id, text)}
-                onToggleItem={(itemId) => toggleActionItem(meeting.id, itemId)}
+                onToggleItem={(itemId, done) => setActionItemDone(meeting.id, itemId, done)}
                 onRemoveItem={(itemId) => removeActionItem(meeting.id, itemId)}
                 onEdit={() => setEditingMeetingId(meeting.id)}
                 onDelete={() => remove(meeting.id)}
