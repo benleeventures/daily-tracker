@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { loginPath, waitForSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import type { Answers } from './types';
 
@@ -25,9 +26,10 @@ export function useCoachingSession() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const { data: { session } } = await supabase.auth.getSession();
+      const session = await waitForSession();
+      if (cancelled) return;
       if (!session) {
-        window.location.replace(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        window.location.replace(loginPath(window.location.pathname + window.location.search));
         return;
       }
       setEmail(session.user.email || '');

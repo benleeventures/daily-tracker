@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { loginPath, waitForSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { emptyDay, normalize } from './day';
 import type { Config, Day, SaveState } from './types';
@@ -22,12 +23,13 @@ export function useGutSession(): GutSession {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session) {
-        window.location.replace(`/login?next=${encodeURIComponent('/gut')}`);
+      const session = await waitForSession();
+      if (cancelled) return;
+      if (!session) {
+        window.location.replace(loginPath('/gut'));
         return;
       }
-      const { id, email = '' } = data.session.user;
+      const { id, email = '' } = session.user;
       const { data: row } = await supabase.from('gut_access').select('user_id').eq('user_id', id).maybeSingle();
       if (cancelled) return;
       setSession(row ? { status: 'ready', userId: id, email } : { status: 'denied', email });
