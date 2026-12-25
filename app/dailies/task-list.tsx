@@ -1,20 +1,25 @@
 import type { Task } from '@/lib/dailies';
-import { newItem, removeItem, renameItem, toggleItem } from './day';
+import { addItems, newItem, removeItem, renameItem, setItemDone } from './day';
 import { styles } from './styles';
 import type { Drafts } from './use-drafts';
 
-export default function TaskList({ tasks, onChange, drafts }: { tasks: Task[]; onChange: (tasks: Task[]) => void; drafts: Drafts }) {
+export default function TaskList({ tasks, onChange, drafts }: {
+  tasks: Task[];
+  onChange: (change: (tasks: Task[]) => Task[]) => void;
+  drafts: Drafts;
+}) {
   const { newTask, setNewTask, editingTask, setEditingTask } = drafts;
 
   const add = () => {
     if (!newTask.trim()) return;
-    onChange([...tasks, newItem('task', newTask)]);
+    const task = newItem('task', newTask);
+    onChange((list) => addItems(list, [task]));
     setNewTask('');
   };
 
   const saveEdit = (id: string, text: string) => {
     setEditingTask(null);
-    onChange(renameItem(tasks, id, text));
+    onChange((list) => renameItem(list, id, text));
   };
 
   return (
@@ -42,7 +47,7 @@ export default function TaskList({ tasks, onChange, drafts }: { tasks: Task[]; o
                   <input
                     type="checkbox"
                     checked={task.completed}
-                    onChange={() => onChange(toggleItem(tasks, task.id))}
+                    onChange={() => onChange((list) => setItemDone(list, task.id, !task.completed))}
                     style={styles.checkbox}
                   />
                   <span
@@ -52,7 +57,7 @@ export default function TaskList({ tasks, onChange, drafts }: { tasks: Task[]; o
                     {task.text}
                   </span>
                 </div>
-                <button onClick={() => onChange(removeItem(tasks, task.id))} style={styles.deleteBtn} aria-label="Delete task">
+                <button onClick={() => onChange((list) => removeItem(list, task.id))} style={styles.deleteBtn} aria-label="Delete task">
                   ×
                 </button>
               </>

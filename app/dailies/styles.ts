@@ -1,4 +1,5 @@
-// Inline styles shared by the Dailys components.
+// Inline styles shared by the Dailys components. Fields use 16px text: anything smaller makes iPhone
+// Safari zoom the page in when you tap one.
 export const styles = {
   collapseBtn: {
     background: 'transparent',
@@ -119,7 +120,7 @@ export const styles = {
     outline: 'none',
     resize: 'none' as const,
     fontFamily: 'inherit',
-    fontSize: '15px',
+    fontSize: '16px',
     lineHeight: '1.6',
     color: '#3d3a33',
     minHeight: '120px',
@@ -165,7 +166,7 @@ export const styles = {
     border: '0.5px solid #e8e3db',
     borderRadius: '4px',
     padding: '8px 12px',
-    fontSize: '13px',
+    fontSize: '16px',
     color: '#3d3a33',
     fontFamily: 'inherit',
     outline: 'none',
@@ -260,7 +261,7 @@ export const styles = {
     border: '0.5px solid #e8e3db',
     borderRadius: '4px',
     padding: '8px 12px',
-    fontSize: '13px',
+    fontSize: '16px',
     color: '#3d3a33',
     fontFamily: 'inherit',
   },

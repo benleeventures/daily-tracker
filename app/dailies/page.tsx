@@ -1,12 +1,14 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import { loginPath } from '@/lib/session';
 import DailyTab from './daily-tab';
 import MeetingsTab from './meetings-tab';
 import { styles } from './styles';
 import { useAutoHeight } from './use-auto-height';
 import { useDailys } from './use-dailys';
+import Waiting from './waiting';
 import { useCheckinOpen, useDrafts } from './use-drafts';
 import type { SaveStatus } from './use-entry';
 
@@ -27,30 +29,34 @@ export default function DailysPage() {
   const drafts = useDrafts();
   const notesRef = useAutoHeight(drafts.newMeeting.notes);
 
-  if (!dailys.isAuthenticated) {
+  const { access } = dailys;
+  useEffect(() => {
+    if (access === 'someone-else') router.replace('/coaching');
+  }, [access, router]);
+
+  if (access === 'checking') {
+    return <Notice><Waiting failed={dailys.loadFailed} /></Notice>;
+  }
+
+  if (access === 'signed-out') {
     return (
       <Notice>
         <div style={{ textAlign: 'center' }}>
           <h1 style={{ marginBottom: '1rem', fontSize: '24px', fontWeight: 600 }}>Please log in to continue</h1>
           <p style={{ color: '#676d55', marginBottom: '2rem' }}>You need to authenticate to use Dailys</p>
-          <a href="/login?next=/dailies" style={{ ...styles.buttonPrimary, display: 'inline-block', textDecoration: 'none', textAlign: 'center' }}>Go to Login</a>
+          <a href={loginPath('/dailies')} style={{ ...styles.buttonPrimary, display: 'inline-block', textDecoration: 'none', textAlign: 'center' }}>Go to Login</a>
         </div>
       </Notice>
     );
   }
 
-  if (dailys.isOwner === false) {
-    router.replace('/coaching');
-    return (
-      <Notice>
-        <div style={{ textAlign: 'center', color: '#676d55' }}>Redirecting…</div>
-      </Notice>
-    );
+  if (access === 'someone-else') {
+    return <Notice><p style={{ textAlign: 'center', color: '#676d55' }}>Redirecting…</p></Notice>;
   }
 
   return (
     <div style={styles.container}>
-      <Header saveStatus={dailys.day.saveStatus} onLogout={dailys.logout} />
+      <Header saveStatus={dailys.saveStatus} onLogout={dailys.logout} />
       <div style={styles.tabBar}>
         {TABS.map(({ id, label }) => (
           <button

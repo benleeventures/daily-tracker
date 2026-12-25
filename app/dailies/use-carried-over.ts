@@ -1,4 +1,5 @@
 import { useCallback, useState, type RefObject } from 'react';
+import { checkSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { collectOpenTasks, type CarriedOver } from './day';
 
@@ -10,14 +11,14 @@ export function useCarriedOver(dateRef: RefObject<string>) {
 
   const load = useCallback(async (entryDate: string) => {
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
+      const check = await checkSession();
+      if (check.status !== 'in') return;
 
       // Look back over every past day (up to ~2 months of entries)
       const { data, error } = await supabase
         .from('daily_entries')
         .select('date, tasks')
-        .eq('user_id', session.user.id)
+        .eq('user_id', check.session.user.id)
         .lt('date', entryDate)
         .order('date', { ascending: false })
         .limit(60);
