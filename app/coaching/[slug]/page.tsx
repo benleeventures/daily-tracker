@@ -25,9 +25,11 @@ export default function ExercisePage() {
   const [assignment, setAssignment] = useState<Assignment | null>(null);
   const [answers, setAnswers] = useState<Answers>({});
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [comment, setComment] = useState('');
   const dirty = useRef(false);
+  const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const viewingOther = !!profile && !!clientId && clientId !== profile.user_id;
 
@@ -39,6 +41,11 @@ export default function ExercisePage() {
         supabase.from('coaching_assignments').select('*').eq('client_id', clientId).eq('exercise_slug', exercise.slug).maybeSingle(),
         supabase.from('coaching_profiles').select('name').eq('user_id', clientId).maybeSingle(),
       ]);
+      // Showing an empty form here would let the next keystroke save it over the real answers
+      if (r.error) {
+        setLoadFailed(true);
+        return;
+      }
       if (r.data) {
         setResponse(r.data as Response);
         setAnswers((r.data as Response).answers || {});
@@ -49,6 +56,8 @@ export default function ExercisePage() {
       setLoaded(true);
     })();
   }, [clientId, exercise]);
+
+  const flushRef = useRef<() => void>(() => {});
 
   const save = useCallback(async (next: Answers, status?: Response['status']) => {
     if (!clientId || !exercise) return;
@@ -67,6 +76,8 @@ export default function ExercisePage() {
       console.error('Error saving exercise:', error);
       setSaveState('error');
       dirty.current = true;
+      if (retry.current) clearTimeout(retry.current);
+      retry.current = setTimeout(() => flushRef.current(), 5000);
       return;
     }
     setResponse(data as Response);
@@ -84,10 +95,15 @@ export default function ExercisePage() {
   useEffect(() => { answersRef.current = answers; }, [answers]);
   useEffect(() => {
     const flush = () => {
-      if (document.visibilityState === 'hidden' && dirty.current) { dirty.current = false; save(answersRef.current); }
+      if (dirty.current) { dirty.current = false; save(answersRef.current); }
     };
-    document.addEventListener('visibilitychange', flush);
-    return () => document.removeEventListener('visibilitychange', flush);
+    flushRef.current = flush;
+    const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      flush(); // leaving for another page in the app: save the last thing typed
+    };
   }, [save]);
 
   const setField = (id: string, value: Answers[string]) => {
@@ -107,6 +123,14 @@ export default function ExercisePage() {
 
   if (!exercise) {
     return <Shell back={{ href: '/coaching', label: 'All exercises' }}><p style={s.body}>That exercise doesn’t exist.</p></Shell>;
+  }
+  if (loadFailed) {
+    return (
+      <Shell back={{ href: '/coaching', label: 'All exercises' }}>
+        <p style={s.body}>Your answers couldn’t be loaded. Nothing is lost. Check your connection and try again.</p>
+        <button onClick={() => window.location.reload()} style={s.button}>Try again</button>
+      </Shell>
+    );
   }
   if (!profile || !loaded) return <Shell><Loading /></Shell>;
 
@@ -169,21 +193,19 @@ export default function ExercisePage() {
           )}
         </section>
       )}
-      {(
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-          {status === 'submitted' ? (
-            <>
-              <span style={{ fontSize: 14 }}>✓ Marked done{response?.submitted_at ? ` ${new Date(response.submitted_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}</span>
-              <button onClick={() => save(answers, 'in_progress')} style={s.ghost}>Reopen</button>
-            </>
-          ) : (
-            <>
-              <button onClick={() => save(answers, 'submitted')} style={s.button}>Mark as done</button>
-              <span style={s.small}>{viewingOther ? 'Marks it finished on their hub.' : 'Ben gets to see your answers either way. This just tells him you’re finished.'}</span>
-            </>
-          )}
-        </div>
-      )}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
+        {status === 'submitted' ? (
+          <>
+            <span style={{ fontSize: 14 }}>✓ Marked done{response?.submitted_at ? ` ${new Date(response.submitted_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}</span>
+            <button onClick={() => save(answers, 'in_progress')} style={s.ghost}>Reopen</button>
+          </>
+        ) : (
+          <>
+            <button onClick={() => save(answers, 'submitted')} style={s.button}>Mark as done</button>
+            <span style={s.small}>{viewingOther ? 'Marks it finished on their hub.' : 'Ben gets to see your answers either way. This just tells him you’re finished.'}</span>
+          </>
+        )}
+      </div>
     </Shell>
   );
 }

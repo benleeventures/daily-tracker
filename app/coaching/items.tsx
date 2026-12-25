@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { getLocalDateString } from '@/lib/local-date';
 import { supabase } from '@/lib/supabase';
 import { formatDue } from './data';
 import { c, s } from './ui';
@@ -14,6 +15,7 @@ export function ActionItems({ clientId }: { clientId: string }) {
   const [text, setText] = useState('');
   const [due, setDue] = useState('');
   const [showDone, setShowDone] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     const { data } = await supabase.from('coaching_action_items').select('*').eq('client_id', clientId).order('created_at');
@@ -25,25 +27,31 @@ export function ActionItems({ clientId }: { clientId: string }) {
   const add = async () => {
     const t = text.trim();
     if (!t) return;
+    const { error } = await supabase.from('coaching_action_items').insert({ client_id: clientId, text: t, due_date: due || null });
+    setFailed(!!error);
+    if (error) return; // what was typed is still in the box
     setText('');
     setDue('');
-    await supabase.from('coaching_action_items').insert({ client_id: clientId, text: t, due_date: due || null });
     load();
   };
 
   const toggle = async (item: ActionItem) => {
     setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, done: !x.done } : x)));
-    await supabase.from('coaching_action_items').update({ done: !item.done, done_at: item.done ? null : new Date().toISOString() }).eq('id', item.id);
+    const { error } = await supabase.from('coaching_action_items').update({ done: !item.done, done_at: item.done ? null : new Date().toISOString() }).eq('id', item.id);
+    setFailed(!!error);
+    if (error) load();
   };
 
   const remove = async (item: ActionItem) => {
     setItems((prev) => prev.filter((x) => x.id !== item.id));
-    await supabase.from('coaching_action_items').delete().eq('id', item.id);
+    const { error } = await supabase.from('coaching_action_items').delete().eq('id', item.id);
+    setFailed(!!error);
+    if (error) load();
   };
 
   const open = items.filter((i) => !i.done).sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999'));
   const done = items.filter((i) => i.done);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateString();
 
   const row = (item: ActionItem) => (
     <li key={item.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '9px 0', borderBottom: `0.5px solid ${c.line}` }}>
@@ -71,6 +79,7 @@ export function ActionItems({ clientId }: { clientId: string }) {
         <input type="date" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due date (optional)" style={{ ...s.input, flex: '0 0 150px', color: due ? c.ink : c.muted }} />
         <button onClick={add} style={s.button}>Add</button>
       </div>
+      {failed && <NotSaved />}
       {done.length > 0 && (
         <div style={{ marginTop: 12 }}>
           <button onClick={() => setShowDone(!showDone)} style={{ ...s.ghost, color: c.muted }}>
@@ -83,11 +92,16 @@ export function ActionItems({ clientId }: { clientId: string }) {
   );
 }
 
+function NotSaved() {
+  return <p role="alert" style={{ ...s.small, color: c.alert, margin: '8px 0 0' }}>That didn’t save. Check your connection and try again.</p>;
+}
+
 // Session log. The coach writes; the client reads.
 export function Sessions({ clientId, canEdit }: { clientId: string; canEdit: boolean }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [openId, setOpenId] = useState<string | null>(null);
   const [editing, setEditing] = useState<Partial<Session> | null>(null);
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     const { data } = await supabase.from('coaching_sessions').select('*').eq('client_id', clientId).order('session_date', { ascending: false });
@@ -100,20 +114,25 @@ export function Sessions({ clientId, canEdit }: { clientId: string; canEdit: boo
     if (!editing) return;
     const row = {
       client_id: clientId,
-      session_date: editing.session_date || new Date().toISOString().slice(0, 10),
+      session_date: editing.session_date || getLocalDateString(),
       title: editing.title || '',
       notes: editing.notes || '',
       recording_url: editing.recording_url || '',
     };
-    if (editing.id) await supabase.from('coaching_sessions').update(row).eq('id', editing.id);
-    else await supabase.from('coaching_sessions').insert(row);
+    const { error } = editing.id
+      ? await supabase.from('coaching_sessions').update(row).eq('id', editing.id)
+      : await supabase.from('coaching_sessions').insert(row);
+    setFailed(!!error);
+    if (error) return; // keep the note open so nothing written is lost
     setEditing(null);
     load();
   };
 
   const remove = async (id: string) => {
     if (!confirm('Delete this session note?')) return;
-    await supabase.from('coaching_sessions').delete().eq('id', id);
+    const { error } = await supabase.from('coaching_sessions').delete().eq('id', id);
+    setFailed(!!error);
+    if (error) return;
     setEditing(null);
     load();
   };
@@ -123,7 +142,7 @@ export function Sessions({ clientId, canEdit }: { clientId: string; canEdit: boo
   return (
     <div>
       {canEdit && !editing && (
-        <button onClick={() => setEditing({ session_date: new Date().toISOString().slice(0, 10) })} style={{ ...s.ghost, marginBottom: 10 }}>+ New session note</button>
+        <button onClick={() => setEditing({ session_date: getLocalDateString() })} style={{ ...s.ghost, marginBottom: 10 }}>+ New session note</button>
       )}
 
       {editing && (
@@ -136,9 +155,10 @@ export function Sessions({ clientId, canEdit }: { clientId: string; canEdit: boo
           <input value={editing.recording_url || ''} onChange={(e) => setEditing({ ...editing, recording_url: e.target.value })} placeholder="Recording link (optional)" aria-label="Recording link" style={s.input} />
           <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
             <button onClick={save} style={s.button}>Save</button>
-            <button onClick={() => setEditing(null)} style={{ ...s.ghost, color: c.muted }}>Cancel</button>
+            <button onClick={() => { setEditing(null); setFailed(false); }} style={{ ...s.ghost, color: c.muted }}>Cancel</button>
             {editing.id && <button onClick={() => remove(editing.id!)} style={{ ...s.ghost, color: c.alert, marginLeft: 'auto' }}>Delete</button>}
           </div>
+          {failed && <NotSaved />}
         </div>
       )}
 

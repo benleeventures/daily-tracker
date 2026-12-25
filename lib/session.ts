@@ -25,6 +25,17 @@ export async function waitForSession(): Promise<Session | null> {
   }
 }
 
+// Runs a read until it gets an answer, so a dropped connection isn't mistaken for "nothing there"
+export async function untilAnswered<T>(read: () => PromiseLike<{ data: T; error: unknown }>, cancelled: () => boolean = () => false): Promise<T | null> {
+  for (;;) {
+    const { data, error } = await read();
+    if (!error) return data;
+    console.error('Trying again in a moment:', error);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    if (cancelled()) return null;
+  }
+}
+
 // Where to send someone to sign in, and back again. An emailed link that didn't work comes back with
 // the reason after the #, which would otherwise be lost here.
 export function loginPath(next: string): string {

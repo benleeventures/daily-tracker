@@ -148,7 +148,9 @@ function AddClient({ onAdded }: { onAdded: (userId: string) => void }) {
     setState('saving');
     setError('');
     const { data, error } = await supabase.functions.invoke('coaching-add-client', { body: { name, email } });
-    const message = data?.error || (error ? 'Something went wrong. Try again.' : '');
+    // For a refusal, supabase-js puts the function's own message ("That's a coach account") in the raw response
+    const refusal = error?.context instanceof Response ? await error.context.json().catch(() => null) : null;
+    const message = data?.error || refusal?.error || (error ? 'Something went wrong. Try again.' : '');
     if (message || !data?.user_id) {
       setState('error');
       setError(message || 'Something went wrong. Try again.');
@@ -209,28 +211,34 @@ function ClientDetail({ client, assignments, responses, onChange }: {
   const [name, setName] = useState(client.name);
   const [focus, setFocus] = useState(client.focus);
   const [savedProfile, setSavedProfile] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const saveProfile = async () => {
-    await supabase.from('coaching_profiles').update({ name, focus }).eq('user_id', client.user_id);
+    const { error } = await supabase.from('coaching_profiles').update({ name, focus }).eq('user_id', client.user_id);
+    setFailed(!!error);
+    if (error) return;
     setSavedProfile(true);
     setTimeout(() => setSavedProfile(false), 1500);
     onChange();
   };
 
   const assign = async (slug: string, due_date: string | null, note: string) => {
-    await supabase
+    const { error } = await supabase
       .from('coaching_assignments')
       .upsert({ client_id: client.user_id, exercise_slug: slug, due_date, note }, { onConflict: 'client_id,exercise_slug' });
+    setFailed(!!error);
     onChange();
   };
 
   const unassign = async (slug: string) => {
-    await supabase.from('coaching_assignments').delete().eq('client_id', client.user_id).eq('exercise_slug', slug);
+    const { error } = await supabase.from('coaching_assignments').delete().eq('client_id', client.user_id).eq('exercise_slug', slug);
+    setFailed(!!error);
     onChange();
   };
 
   return (
     <div style={{ padding: '0 0 1.5rem' }}>
+      {failed && <p role="alert" style={{ ...s.small, color: c.alert, margin: '0 0 1rem' }}>That didn’t save. Check your connection and try again.</p>}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 18px', alignItems: 'center', margin: '0 0 1rem', fontSize: 13 }}>
         {client.email && <span style={{ color: c.muted }}>{client.email}</span>}
         {client.email && <SendLink email={client.email} name={client.name} />}
