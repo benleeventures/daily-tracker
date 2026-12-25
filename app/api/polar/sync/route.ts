@@ -64,7 +64,10 @@ export async function GET(request: Request) {
     const p = polar[date];
     if (Object.keys(p).length <= 1) { results[`gut ${date}`] = 'nothing from Polar'; continue; }
     const read = await db.rpc('gut_ingest_read', { p_token: gutToken, p_date: date });
-    const doc = (read.data as { ok: boolean; doc?: Partial<Day> } | null)?.doc;
+    const readData = read.data as { ok: boolean; doc?: Partial<Day> } | null;
+    // Without a clear answer the day looks empty, and writing would wipe whatever Ben logged
+    if (read.error || !readData?.ok) { results[`gut ${date}`] = 'read failed, nothing written'; continue; }
+    const doc = readData.doc;
     const existing = doc && Object.keys(doc).length ? normalize(doc, date) : emptyDay(date);
     const write = await db.rpc('gut_ingest_write', { p_token: gutToken, p_date: date, p_doc: mergeGut(existing, p) });
     results[`gut ${date}`] = write.data === true ? 'synced' : 'write failed';
@@ -78,7 +81,8 @@ export async function GET(request: Request) {
     const hash = createHash('sha256').update(text.trim()).digest('hex').slice(0, 32);
     const read = await db.rpc('dailies_ingest_read', { p_token: dailiesToken, p_date: dailiesDate, p_hash: hash });
     const data = read.data as { ok: boolean; seen?: boolean; entry?: DayDoc['entry']; meetings?: DayDoc['meetings'] } | null;
-    if (!parsed.ok || !data?.ok) results[`dailys ${dailiesDate}`] = 'dailies token rejected';
+    if (read.error) results[`dailys ${dailiesDate}`] = 'read failed, nothing written';
+    else if (!parsed.ok || !data?.ok) results[`dailys ${dailiesDate}`] = 'dailies token rejected';
     else if (data.seen) results[`dailys ${dailiesDate}`] = 'already synced';
     else {
       const { entry, meetings } = applyNote(
