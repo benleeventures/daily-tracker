@@ -1,15 +1,7 @@
 // Parser and merge for the note Instinct sends to Dailys (see docs/dailies-note-format.md).
 // Pure and forgiving: lines it can't read are skipped, and nothing it returns is invented.
 
-export type Task = { id: string; text: string; completed: boolean };
-export type Entry = {
-  reflection: string;
-  energy: string;
-  observations: string;
-  habits: Record<string, boolean>;
-  tasks: Task[];
-};
-export type MeetingRow = { id: string; person: string; notes: string; granola_link: string; action_items: Task[] };
+import { FACES, type Entry, type HabitId, type Meeting, type Task } from './dailies';
 
 export type ParsedNote = {
   date: string | null;
@@ -24,10 +16,7 @@ export type ParseResult = { ok: true; note: ParsedNote } | { ok: false; error: s
 
 export const NOT_TEMPLATE = "That note doesn't follow the template. Use the headings ## Day, ## Tasks and ## Meetings.";
 
-// Same five faces as the Dailys check-in, lowest to highest
-const FACES = ['😤', '😔', '😐', '😊', '🤩'];
-const HABIT_IDS = ['surf', 'write', 'meditate', 'supplements', 'biofeedback'] as const;
-const HABIT_ALIASES: Record<string, (typeof HABIT_IDS)[number]> = {
+const HABIT_ALIASES: Record<string, HabitId> = {
   surf: 'surf', movement: 'surf', 'surf/movement': 'surf', workout: 'surf', train: 'surf',
   write: 'write', journal: 'write', 'write in journal': 'write',
   meditate: 'meditate', meditation: 'meditate',
@@ -188,10 +177,10 @@ function mergeItems(existing: Task[], incoming: { text: string; completed: boole
   return out;
 }
 
-export type DayDoc = { entry: Entry | null; meetings: MeetingRow[] };
+export type DayDoc = { entry: Entry | null; meetings: Meeting[] };
 
 // Never overwrites: text is appended, habits only turn on, tasks and action items are added by text.
-export function applyNote(existing: DayDoc, note: ParsedNote, newId: () => string, newMeetingId: () => string): { entry: Entry | null; meetings: MeetingRow[] } {
+export function applyNote(existing: DayDoc, note: ParsedNote, newId: () => string, newMeetingId: () => string): { entry: Entry | null; meetings: Meeting[] } {
   const touchesEntry =
     note.energy || note.reflection || note.observations || note.habits.length > 0 || note.tasks.length > 0;
 
@@ -207,7 +196,7 @@ export function applyNote(existing: DayDoc, note: ParsedNote, newId: () => strin
     };
   }
 
-  const changed: MeetingRow[] = [];
+  const changed: Meeting[] = [];
   for (const m of note.meetings) {
     const found = existing.meetings.find((x) => sameText(x.person, m.person));
     if (found) {
