@@ -1,18 +1,24 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useCoachingSession } from '../coaching/data';
-import ArcApp from './components/ArcApp';
+import ArcApp, { type Bookmark } from './components/ArcApp';
 
 const OWNER_EMAIL = 'ben@benlee.ventures';
 
 export default function ArcPage() {
   const router = useRouter();
   const { profile, email } = useCoachingSession();
-  const [bookmarks, setBookmarks] = useState<any[]>([]);
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Changes made here show at once; the live feed below brings the ones made elsewhere, and may repeat ours
+  const saved = useCallback((b: Bookmark) => {
+    setBookmarks((prev) => (prev.some((x) => x.id === b.id) ? prev.map((x) => (x.id === b.id ? b : x)) : [b, ...prev]));
+  }, []);
+  const removed = useCallback((id: string) => setBookmarks((prev) => prev.filter((b) => b.id !== id)), []);
 
   useEffect(() => {
     if (!email) return;
@@ -50,17 +56,9 @@ export default function ArcPage() {
           table: 'arc_bookmarks',
           filter: `user_id=eq.${profile.user_id}`,
         },
-        (payload: any) => {
-          setBookmarks((prev) => {
-            if (payload.eventType === 'INSERT') {
-              return [payload.new, ...prev];
-            } else if (payload.eventType === 'UPDATE') {
-              return prev.map((b) => (b.id === payload.new.id ? payload.new : b));
-            } else if (payload.eventType === 'DELETE') {
-              return prev.filter((b) => b.id !== payload.old.id);
-            }
-            return prev;
-          });
+        (payload) => {
+          if (payload.eventType === 'DELETE') removed(payload.old.id as string);
+          else saved(payload.new as Bookmark);
         }
       )
       .subscribe();
@@ -68,7 +66,7 @@ export default function ArcPage() {
     return () => {
       subscription.unsubscribe();
     };
-  }, [profile?.user_id]);
+  }, [profile?.user_id, saved, removed]);
 
   if (!profile || email !== OWNER_EMAIL) {
     return <div style={{ padding: '2rem', textAlign: 'center' }}>Loading...</div>;
@@ -77,7 +75,8 @@ export default function ArcPage() {
   return (
     <ArcApp
       bookmarks={bookmarks}
-      setBookmarks={setBookmarks}
+      onSaved={saved}
+      onRemoved={removed}
       loading={loading}
       userId={profile.user_id}
     />

@@ -1,17 +1,7 @@
 'use client';
 
 import { BookmarkCard } from './BookmarkCard';
-
-interface Bookmark {
-  id: string;
-  title: string;
-  url: string;
-  tags: string[];
-  notes: string;
-  category: 'Dailys' | 'Ben Lee Coaching' | 'General';
-  created_at: string;
-  user_id: string;
-}
+import type { Bookmark } from './ArcApp';
 
 interface BookmarkListProps {
   bookmarks: Bookmark[];

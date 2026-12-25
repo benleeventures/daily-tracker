@@ -2,17 +2,7 @@
 
 import { useState } from 'react';
 import { c } from '../../coaching/ui';
-
-interface Bookmark {
-  id: string;
-  title: string;
-  url: string;
-  tags: string[];
-  notes: string;
-  category: 'Dailys' | 'Ben Lee Coaching' | 'General';
-  created_at: string;
-  user_id: string;
-}
+import type { Bookmark } from './ArcApp';
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
@@ -28,6 +18,7 @@ export function BookmarkCard({ bookmark, onEdit, onDelete }: BookmarkCardProps) 
     if (confirm('Delete this bookmark?')) {
       setIsDeleting(true);
       await onDelete(bookmark.id);
+      setIsDeleting(false);
     }
   };
 

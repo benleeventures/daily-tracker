@@ -3,21 +3,12 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '@/lib/supabase';
 import { c, font } from '../../coaching/ui';
-
-interface Bookmark {
-  id: string;
-  title: string;
-  url: string;
-  tags: string[];
-  notes: string;
-  category: 'Dailys' | 'Ben Lee Coaching' | 'General';
-  created_at: string;
-  user_id: string;
-}
+import type { Bookmark } from './ArcApp';
 
 interface AddBookmarkFormProps {
   userId: string;
   category: 'Dailys' | 'Ben Lee Coaching' | 'General';
+  onSaved: (bookmark: Bookmark) => void;
   onClose: () => void;
   editingId?: string;
   existingBookmark?: Bookmark;
@@ -26,6 +17,7 @@ interface AddBookmarkFormProps {
 export function AddBookmarkForm({
   userId,
   category,
+  onSaved,
   onClose,
   editingId,
   existingBookmark,
@@ -42,7 +34,7 @@ export function AddBookmarkForm({
     if (existingBookmark) {
       setTitle(existingBookmark.title);
       setUrl(existingBookmark.url);
-      setNotes(existingBookmark.notes);
+      setNotes(existingBookmark.notes || '');
       setTags(existingBookmark.tags || []);
     }
   }, [existingBookmark]);
@@ -87,19 +79,25 @@ export function AddBookmarkForm({
 
       if (editingId) {
         // Update existing bookmark
-        const { error: updateError } = await supabase
+        const { data, error: updateError } = await supabase
           .from('arc_bookmarks')
           .update(bookmarkData)
-          .eq('id', editingId);
+          .eq('id', editingId)
+          .select()
+          .single();
 
         if (updateError) throw updateError;
+        onSaved(data);
       } else {
         // Insert new bookmark
-        const { error: insertError } = await supabase
+        const { data, error: insertError } = await supabase
           .from('arc_bookmarks')
-          .insert(bookmarkData);
+          .insert(bookmarkData)
+          .select()
+          .single();
 
         if (insertError) throw insertError;
+        onSaved(data);
       }
 
       // Reset form
