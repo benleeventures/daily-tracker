@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { loginPath, waitForSession } from '@/lib/session';
+import { loginPath, untilAnswered, waitForSession } from '@/lib/session';
 import { supabase } from '@/lib/supabase';
 import { emptyDay, normalize } from './day';
 import type { Config, Day, SaveState } from './types';
@@ -30,7 +30,7 @@ export function useGutSession(): GutSession {
         return;
       }
       const { id, email = '' } = session.user;
-      const { data: row } = await supabase.from('gut_access').select('user_id').eq('user_id', id).maybeSingle();
+      const row = await untilAnswered(() => supabase.from('gut_access').select('user_id').eq('user_id', id).maybeSingle(), () => cancelled);
       if (cancelled) return;
       setSession(row ? { status: 'ready', userId: id, email } : { status: 'denied', email });
     })();
@@ -119,6 +119,10 @@ export function useGutConfig(userId: string | null) {
 // Autosave rules: every change is debounced ~700ms; one write in flight at a time, always carrying the
 // latest state; pending writes flush before the date changes or the page is hidden; on error the local
 // state stays and the next change retries.
+//
+// Coming back to the page reads the day again, because a note import or the Polar sync may have added to
+// it. Each save writes the whole day, so carrying on from the old copy would erase what they added.
+// Edits made while that read is under way are replayed on top of what it returns.
 export function useDay(userId: string, date: string) {
   const [loaded, setLoaded] = useState<Day | null>(null);
   const [save, setSave] = useState<SaveState>({ kind: 'idle' });
@@ -127,8 +131,10 @@ export function useDay(userId: string, date: string) {
   const dirty = useRef(new Map<string, Day>()); // latest unsaved doc per date
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const draining = useRef<Promise<void> | null>(null);
+  const rereading = useRef<{ date: string; edits: ((d: Day) => Day)[] } | null>(null);
 
   const drain = useCallback((): Promise<void> => {
+    if (rereading.current && document.visibilityState !== 'hidden') return Promise.resolve(); // saves when that finishes
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     if (draining.current) return draining.current;
     draining.current = (async () => {
@@ -154,6 +160,7 @@ export function useDay(userId: string, date: string) {
   const update = useCallback((fn: (d: Day) => Day) => {
     const current = dayRef.current;
     if (!current) return;
+    if (rereading.current?.date === current.date) rereading.current.edits.push(fn);
     const next = { ...fn(current), updatedAt: new Date().toISOString() };
     dayRef.current = next;
     setLoaded(next);
@@ -185,6 +192,45 @@ export function useDay(userId: string, date: string) {
       setLoaded(doc);
     })();
     return () => { cancelled = true; };
+  }, [userId, date, drain]);
+
+  // Read the day again on coming back to the page
+  useEffect(() => {
+    const onReturn = async () => {
+      const current = dayRef.current;
+      if (document.visibilityState !== 'visible' || rereading.current) return;
+      if (!current || current.date !== date || dirty.current.size > 0 || draining.current) return;
+      const mine: { date: string; edits: ((d: Day) => Day)[] } = { date, edits: [] };
+      rereading.current = mine;
+      try {
+        const { data, error } = await supabase.from('gut_days').select('doc').eq('user_id', userId).eq('date', date).maybeSingle();
+        if (error || !data?.doc) return;
+        const server = normalize(data.doc as Partial<Day>, date);
+        if (server.updatedAt === current.updatedAt) return; // nothing new
+        let day = server;
+        if (mine.edits.length > 0) {
+          day = { ...mine.edits.reduce((d, edit) => edit(d), server), updatedAt: new Date().toISOString() };
+          dirty.current.set(date, day);
+        }
+        if (dayRef.current?.date === date) {
+          dayRef.current = day;
+          setLoaded(day);
+        }
+      } catch {
+        // No connection: carry on with what's here
+      } finally {
+        rereading.current = null;
+        if (dirty.current.size > 0) void drain();
+      }
+    };
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('pageshow', onReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pageshow', onReturn);
+    };
   }, [userId, date, drain]);
 
   // Flush when the tab is hidden or closed (best effort on close)

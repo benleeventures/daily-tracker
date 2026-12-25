@@ -19,14 +19,12 @@ const mealTypeForHour = (h: number): Meal['type'] => (h < 11 ? 'Breakfast' : h <
 
 export default function DayTab({ day, update, isToday, noteImport }: { day: Day; update: Update; isToday: boolean; noteImport: NoteImport }) {
   const addMeal = () => {
-    const now = new Date();
-    update((d) => ({
-      ...d,
-      meals: [...d.meals, { id: newId(), type: isToday ? mealTypeForHour(now.getHours()) : 'Snack', time: isToday ? nowHHMM() : undefined, what: '', tags: [] }],
-    }));
+    const meal: Meal = { id: newId(), type: isToday ? mealTypeForHour(new Date().getHours()) : 'Snack', time: isToday ? nowHHMM() : undefined, what: '', tags: [] };
+    update((d) => ({ ...d, meals: [...d.meals, meal] }));
   };
   const addBm = () => {
-    update((d) => ({ ...d, bms: [...d.bms, { id: newId(), time: isToday ? nowHHMM() : undefined }] }));
+    const bm: BowelMovement = { id: newId(), time: isToday ? nowHHMM() : undefined };
+    update((d) => ({ ...d, bms: [...d.bms, bm] }));
   };
   const patchMeal = (id: string, patch: Partial<Meal>) =>
     update((d) => ({ ...d, meals: d.meals.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
